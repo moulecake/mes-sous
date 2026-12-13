@@ -13,6 +13,8 @@ import {
 import {
   esc, el, $, $$, openDialog, closeDialog, closeAllDialogs, sheet, bindClose, ask, confirmBox, info, toast,
 } from './ui.js';
+import { dailySeries, monthSummary, lastPeriods, categoryBreakdown, OTHER_CATEGORY } from './charts-data.js';
+import { lineChart, barChart, donutChart, sliceColor } from './charts.js';
 
 export const APP_VERSION = '1.0.0';
 const LOCK_AFTER_MS = 5 * 60 * 1000;
@@ -25,6 +27,9 @@ const S = {
   learned: {},
   tab: 'home',
   histMonth: null,
+  chartType: 'line',
+  chartMonth: null,
+  chartKind: 'out',
   today: todayISO(),
   locked: false,
   hiddenAt: null,
@@ -155,14 +160,14 @@ function setHeader(title, sub) {
 function render() {
   const welcome = !S.start;
   $('.tabbar').hidden = welcome;
-  $('#fab').hidden = welcome || S.tab === 'settings';
+  $('#fab').hidden = welcome || S.tab === 'settings' || S.tab === 'charts';
   $$('.view').forEach((v) => (v.hidden = v.id !== `view-${welcome ? 'home' : S.tab}`));
   $$('.tabbar button').forEach((b) => {
     if (b.dataset.tab === S.tab) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
   if (welcome) return renderWelcome();
-  ({ home: renderHome, recs: renderRecs, history: renderHistory, settings: renderSettings })[S.tab]();
+  ({ home: renderHome, recs: renderRecs, charts: renderCharts, history: renderHistory, settings: renderSettings })[S.tab]();
 }
 
 function go(tab) {
@@ -248,18 +253,19 @@ function renderHome() {
           <button type="button" class="btn btn--ghost" data-action="backup-snooze">Plus tard</button>
         </div>
       </div>` : ''}
-    <div class="card balance--main">
+    <div class="card balance--main" id="card-now">
       <p class="balance__label">Sur mon compte aujourd'hui</p>
       <p class="balance__value money ${p.now < 0 ? 'negative' : ''}">${esc(formatEuro(p.now))}</p>
-      <div class="balance__actions"><button type="button" class="btn btn--secondary btn--small" data-action="correct">✏️ Corriger le solde</button></div>
+      <div class="balance__actions"><button type="button" class="btn btn--secondary btn--small" data-action="correct">${ICON('pencil')} Corriger le solde</button></div>
     </div>
-    <div class="card">
+    <div class="card" id="card-end">
       <p class="balance__label">Restera à la fin du mois (le ${endDay} ${esc(MONTHS_LONG[parseISO(p.endISO).m - 1])})</p>
       <p class="balance__value money ${p.endOfMonth < 0 ? 'negative' : ''}">${esc(formatEuro(p.endOfMonth))}</p>
       <p class="balance__note">${p.toPay || p.toReceive
         ? `Encore ${money(p.toPay, 'out')} à payer${p.toReceive ? ` et ${money(p.toReceive, 'in')} à recevoir` : ''} ce mois-ci.`
         : 'Plus rien de prévu ce mois-ci.'}</p>
     </div>
+    ${homeChartCard()}
     ${!hasData() ? `
       <div class="card stack">
         <h2>Pour bien commencer</h2>
@@ -275,6 +281,250 @@ function renderHome() {
       ${recent.length ? `<ul class="list">${recent.map((o) => opRow(o)).join('')}</ul>
         <button type="button" class="btn btn--ghost" data-action="tab" data-tab="history">Voir tout l'historique →</button>` : '<p class="empty">Aucune opération pour l’instant.</p>'}
     </div>`;
+  drawHomeChart();
+}
+
+// =========================================================
+// Graphiques
+// =========================================================
+const ICON = (name, cls = 'icon') => `<svg class="${cls}" aria-hidden="true"><use href="icons/ui.svg#${name}"/></svg>`;
+
+const CHART_TYPES = [
+  ['line', 'line', 'Courbe'],
+  ['bars', 'bars', 'Histogramme'],
+  ['donut', 'donut', 'Anneau'],
+];
+const homeChartType = () => S.settings.homeChart || 'line';
+const thisPeriod = () => S.today.slice(0, 7);
+const nextPeriod = (p) => {
+  const [y, m] = p.split('-').map(Number);
+  const n = addMonths({ y, m }, 1);
+  return `${n.y}-${pad(n.m)}`;
+};
+const periodLabel = (p) => {
+  const [y, m] = p.split('-').map(Number);
+  return `${MONTHS_LONG[m - 1]} ${y}`;
+};
+const catLabel = (s) => (s.category === OTHER_CATEGORY ? 'Autres catégories' : categoryOf(s.category).label);
+
+// Données des parties touchables, retrouvées au toucher grâce à data-hit.
+const hitData = new Map();
+
+function lineData(period, extend) {
+  const from = `${period}-01`;
+  const to = endOfMonthOf(extend ? nextPeriod(period) : period);
+  const series = dailySeries(S.start, S.recs, S.ops, from, to, S.today);
+  series.forEach((p) => hitData.set(`day:${p.date}`, p));
+  return series;
+}
+const endOfMonthOf = (p) => {
+  const [y, m] = p.split('-').map(Number);
+  return `${p}-${pad(new Date(y, m, 0).getDate())}`;
+};
+
+function barsData(period, count) {
+  const months = lastPeriods(period, count).map((p) => monthSummary(S.start, S.recs, S.ops, p, S.today));
+  months.forEach((m) => hitData.set(`month:${m.period}`, m));
+  return months;
+}
+
+function donutData(period, kind, keyPrefix) {
+  const sum = monthSummary(S.start, S.recs, S.ops, period, S.today);
+  const b = categoryBreakdown(sum.items, kind);
+  b.slices.forEach((s, i) => hitData.set(`${keyPrefix}:${i}`, { slice: s, period, kind, total: b.total }));
+  return b;
+}
+
+function legendHtml(b, keyPrefix, max = 99) {
+  return `<ul class="legend">${b.slices.slice(0, max).map((s, i) => `
+    <li><button type="button" data-hit="${keyPrefix}:${i}">
+      <span class="swatch-dot" style="background:${sliceColor(s, i)}" aria-hidden="true"></span>
+      <span class="legend__name">${esc(catLabel(s))}</span>
+      <span class="money">${esc(formatEuro(s.amount))}</span>
+      <span class="legend__pct">${Math.round(s.share * 100)} %</span>
+    </button></li>`).join('')}</ul>`;
+}
+
+// ---------- Graphique simplifié de l'accueil ----------
+function homeChartCard() {
+  const t = homeChartType();
+  if (t === 'none' || !hasData()) return '';
+  const title = { line: 'Mon solde ce mois-ci', bars: 'Rentrées et dépenses', donut: 'Mes dépenses du mois' }[t];
+  const keys = t === 'line'
+    ? '<p class="keys"><span class="key"><i class="key--line"></i>réel</span><span class="key"><i class="key--dash"></i>prévu</span></p>'
+    : t === 'bars'
+      ? '<p class="keys"><span class="key"><i style="background:var(--success)"></i>rentrées</span><span class="key"><i style="background:var(--danger)"></i>dépenses</span></p>'
+      : '';
+  return `
+    <div class="card home-chart" id="home-chart">
+      <div class="chart-head">
+        <h2>${title}</h2>
+        <button type="button" class="btn btn--ghost btn--small" data-action="open-chart" data-type="${t}">${ICON('expand')} Agrandir</button>
+      </div>
+      ${keys}
+      <div class="chart" id="chart-mini"></div>
+    </div>`;
+}
+
+function drawHomeChart() {
+  const card = $('#home-chart');
+  if (!card) return;
+  // Même hauteur que les cartes « Sur mon compte » / « Restera », pas plus.
+  const h = Math.max($('#card-now').offsetHeight, $('#card-end').offsetHeight);
+  card.style.height = `${h}px`;
+  const box = $('#chart-mini');
+  const t = homeChartType();
+  if (t === 'line') {
+    lineChart(box, lineData(thisPeriod(), false), { mini: true, today: S.today });
+  } else if (t === 'bars') {
+    barChart(box, barsData(thisPeriod(), 4), { mini: true, current: thisPeriod() });
+  } else {
+    const b = donutData(thisPeriod(), 'out', 'mini');
+    if (!b.total) {
+      box.innerHTML = '<p class="empty">Pas encore de dépense ce mois-ci.</p>';
+      return;
+    }
+    box.innerHTML = `<div class="mini-donut"><div class="donut-box"></div>${legendHtml(b, 'mini', 3)}</div>`;
+    donutChart($('.donut-box', box), b, { mini: true, keyPrefix: 'mini', label: catLabel });
+  }
+}
+
+// ---------- Onglet Graphiques ----------
+function renderCharts() {
+  setHeader('Graphiques', 'Mon argent en images');
+  const cur = thisPeriod();
+  if (!S.chartMonth) S.chartMonth = cur;
+  const period = S.chartMonth;
+  const type = S.chartType;
+  const extend = !!S.settings.forecastNext && period === cur;
+  const onHome = homeChartType() === type;
+
+  const titles = {
+    line: ['Mon solde jour par jour', 'Touchez un jour pour voir le détail.'],
+    bars: ['Rentrées et dépenses sur 6 mois', 'Touchez un mois pour voir le détail.'],
+    donut: [S.chartKind === 'out' ? 'Où part mon argent' : 'D’où vient mon argent', 'Prévu compris. Touchez une part pour voir le détail.'],
+  }[type];
+
+  let keys = '';
+  if (type === 'line') {
+    keys = '<p class="keys"><span class="key"><i class="key--line"></i>réel</span><span class="key"><i class="key--dash"></i>prévu</span></p>';
+  } else if (type === 'bars') {
+    keys = `<p class="keys">
+      <span class="key"><i style="background:var(--success)"></i>rentrées</span>
+      <span class="key"><i style="background:var(--danger)"></i>dépenses</span>
+      <span class="key"><i class="key--plan-in"></i><i class="key--plan-out"></i>hachuré = prévu</span></p>`;
+  }
+
+  $('#view-charts').innerHTML = `
+    <div class="card stack">
+      <fieldset><legend class="visually-hidden">Type de graphique</legend>
+        <div class="segmented" style="grid-template-columns:repeat(3,1fr)">
+          ${CHART_TYPES.map(([v, icon, label]) => `<label><input type="radio" name="chart-type" value="${v}" ${type === v ? 'checked' : ''}><span class="row" style="gap:6px;justify-content:center;flex-direction:column">${ICON(icon)}${label}</span></label>`).join('')}
+        </div>
+      </fieldset>
+      <div class="month-nav">
+        <button type="button" class="icon-btn" data-action="chart-prev" aria-label="${type === 'bars' ? 'Mois précédents' : 'Mois précédent'}">‹</button>
+        <h2 aria-live="polite">${esc(periodLabel(period))}</h2>
+        <button type="button" class="icon-btn" data-action="chart-next" aria-label="${type === 'bars' ? 'Mois suivants' : 'Mois suivant'}">›</button>
+      </div>
+    </div>
+
+    <div class="card stack">
+      <div class="chart-head"><h2>${titles[0]}</h2></div>
+      <p class="chart-sub">${titles[1]}</p>
+      ${type === 'donut' ? `
+        <div class="segmented">
+          <label><input type="radio" name="chart-kind" value="out" ${S.chartKind === 'out' ? 'checked' : ''}><span>Dépenses</span></label>
+          <label><input type="radio" name="chart-kind" value="in" ${S.chartKind === 'in' ? 'checked' : ''}><span>Rentrées</span></label>
+        </div>` : ''}
+      ${keys}
+      <div class="chart" id="chart-main"></div>
+      ${type === 'donut' ? '<div id="chart-legend"></div>' : ''}
+      ${type === 'line' && period === cur ? `
+        <label class="check"><input type="checkbox" id="forecast-next" ${extend ? 'checked' : ''}>
+          Prolonger la prévision jusqu'à fin ${esc(MONTHS_LONG[Number(nextPeriod(cur).slice(5)) - 1])}</label>` : ''}
+      <details id="chart-table"><summary>Voir les chiffres en tableau</summary></details>
+    </div>
+
+    <div class="card stack">
+      ${onHome
+        ? '<p>✓ Ce graphique est affiché sur l’accueil.</p>'
+        : `<button type="button" class="btn btn--secondary btn--block" data-action="chart-pin" data-type="${type}">Afficher ce graphique sur l’accueil</button>`}
+    </div>`;
+
+  $$('input[name="chart-type"]').forEach((r) => r.addEventListener('change', () => { S.chartType = r.value; render(); }));
+  $$('input[name="chart-kind"]').forEach((r) => r.addEventListener('change', () => { S.chartKind = r.value; render(); }));
+  $('#forecast-next')?.addEventListener('change', async (e) => { await setSetting('forecastNext', e.target.checked); render(); });
+
+  const box = $('#chart-main');
+  const table = $('#chart-table');
+  if (type === 'line') {
+    const series = lineData(period, extend);
+    lineChart(box, series, { today: S.today });
+    const rows = series.filter((p) => p.balance !== null && (p.items.length || p.date === S.today || p === series[series.length - 1]));
+    table.insertAdjacentHTML('beforeend', `<table class="data"><thead><tr><th>Jour</th><th class="num">Solde le soir</th></tr></thead><tbody>
+      ${rows.map((p) => `<tr><td>${esc(cap(formatDayShort(p.date)))}${p.forecast ? ' (prévu)' : ''}</td><td class="num">${esc(formatEuro(p.balance))}</td></tr>`).join('')}</tbody></table>`);
+  } else if (type === 'bars') {
+    const months = barsData(period, 6);
+    barChart(box, months, { current: cur });
+    table.insertAdjacentHTML('beforeend', `<table class="data"><thead><tr><th>Mois</th><th class="num">Rentrées</th><th class="num">Dépenses</th></tr></thead><tbody>
+      ${months.map((m) => `<tr><td>${esc(cap(periodLabel(m.period)))}</td><td class="num">${esc(formatEuro(m.in + m.inPlanned))}</td><td class="num">${esc(formatEuro(m.out + m.outPlanned))}</td></tr>`).join('')}</tbody></table>`);
+  } else {
+    const b = donutData(period, S.chartKind, 'main');
+    donutChart(box, b, { keyPrefix: 'main', label: catLabel, center: S.chartKind === 'out' ? 'de dépenses' : 'de rentrées' });
+    $('#chart-legend').innerHTML = b.total ? legendHtml(b, 'main') : '';
+    table.remove(); // la légende sert déjà de tableau (noms, montants, %)
+  }
+}
+
+// ---------- Fenêtres de détails ----------
+function detailRows(items) {
+  if (!items.length) return '<p class="empty">Aucune opération.</p>';
+  return `<ul class="list">${items.map((o) => `
+    <li><div class="item">
+      <span class="item__icon" aria-hidden="true">${categoryOf(o.category).icon}</span>
+      <span class="item__main"><span class="item__name">${esc(o.name)}</span><br>
+        <span class="item__meta">${esc(cap(formatDayShort(o.date)))}${o.planned || o.date > S.today ? ' <span class="tag">prévu</span>' : ''}</span></span>
+      <span class="item__amount">${money(o.amount, o.kind)}</span>
+    </div></li>`).join('')}</ul>`;
+}
+
+function showDetails(title, html) {
+  return ask({ title, html: `<div class="stack" style="max-height:60vh;overflow-y:auto">${html}</div>`, buttons: [{ label: 'Fermer', value: true }] });
+}
+
+function onChartHit(key) {
+  const data = hitData.get(key);
+  if (!data) return;
+  if (key.startsWith('day:')) {
+    const p = data;
+    return showDetails(cap(formatDayLong(p.date)), `
+      <p>${p.forecast ? 'Solde prévu le soir' : 'Solde le soir'} : <strong class="money">${esc(formatEuro(p.balance))}</strong></p>
+      ${detailRows(p.items)}`);
+  }
+  if (key.startsWith('month:')) {
+    const m = data;
+    const tin = m.in + m.inPlanned;
+    const tout = m.out + m.outPlanned;
+    const byCat = categoryBreakdown(m.items, 'out', 99).slices;
+    return showDetails(cap(periodLabel(m.period)), `
+      <div class="totals">
+        <div><span>Rentrées</span>${money(tin, 'in')}${m.inPlanned ? `<span>dont ${esc(formatEuro(m.inPlanned))} prévus</span>` : ''}</div>
+        <div><span>Dépenses</span>${money(tout, 'out')}${m.outPlanned ? `<span>dont ${esc(formatEuro(m.outPlanned))} prévues</span>` : ''}</div>
+      </div>
+      <p>Différence : <strong class="money">${esc(formatSigned(Math.abs(tin - tout), tin >= tout ? 'in' : 'out'))}</strong></p>
+      ${byCat.length ? `<h3 style="font-size:1.05rem">Dépenses par catégorie</h3>
+        <table class="data"><tbody>${byCat.map((s) => `<tr><td>${categoryOf(s.category).icon} ${esc(categoryOf(s.category).label)}</td><td class="num">${esc(formatEuro(s.amount))}</td></tr>`).join('')}</tbody></table>` : ''}
+      <h3 style="font-size:1.05rem">Toutes les opérations</h3>
+      ${detailRows(m.items)}`);
+  }
+  const { slice, period, total } = data;
+  const name = catLabel(slice);
+  const icon = slice.category === OTHER_CATEGORY ? '' : `${categoryOf(slice.category).icon} `;
+  return showDetails(`${icon}${name}`, `
+    <p>${esc(cap(periodLabel(period)))} : <strong class="money">${esc(formatEuro(slice.amount))}</strong>, soit ${Math.round(slice.share * 100)} % du total (${esc(formatEuro(total))}).</p>
+    ${slice.groups ? `<p class="muted">Regroupe : ${slice.groups.map((g) => esc(categoryOf(g).label)).join(', ')}.</p>` : ''}
+    ${detailRows([...slice.items].sort((a, b) => (a.date < b.date ? -1 : 1)))}`);
 }
 
 // ---------- Chaque mois ----------
@@ -397,6 +647,16 @@ function renderSettings() {
     </div>
 
     <div class="card stack">
+      <h2>Graphique sur l'accueil</h2>
+      <fieldset><legend class="visually-hidden">Graphique sur l'accueil</legend>
+        <div class="segmented" style="grid-template-columns:repeat(2,1fr)">
+          ${[['line', 'Courbe'], ['bars', 'Histogramme'], ['donut', 'Anneau'], ['none', 'Aucun']].map(([v, l]) => `<label><input type="radio" name="set-home-chart" value="${v}" ${homeChartType() === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}
+        </div>
+      </fieldset>
+      <p class="hint">Il s'affiche sous « Restera à la fin du mois ».</p>
+    </div>
+
+    <div class="card stack">
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">💾 Sauvegarde</h2>
         <button type="button" class="icon-btn" data-action="help" data-section="help-save" aria-label="Aide sur la sauvegarde">?</button></div>
       <p>Dernière sauvegarde : <strong>${last ? esc(formatDate(todayISO(new Date(last)))) : 'jamais'}</strong></p>
@@ -418,7 +678,7 @@ function renderSettings() {
     <div class="card stack">
       <h2>Mon solde</h2>
       <p>Solde de départ : <span class="money">${esc(formatEuro(S.start.amount))}</span> le ${esc(formatDate(S.start.date))}.</p>
-      <button type="button" class="btn btn--secondary btn--block" data-action="correct">✏️ Corriger mon solde</button>
+      <button type="button" class="btn btn--secondary btn--block" data-action="correct">${ICON('pencil')} Corriger mon solde</button>
       <p class="hint">Si le montant ne correspond plus à votre banque, corrigez-le ici.</p>
     </div>
 
@@ -445,6 +705,10 @@ function renderSettings() {
   $$('input[name="set-style"]').forEach((r) => r.addEventListener('change', () => { setTheme({ style: r.value }); }));
   $$('input[name="set-mode"]').forEach((r) => r.addEventListener('change', () => setTheme({ mode: r.value })));
   $('#import-file').addEventListener('change', onImportFile);
+  $$('input[name="set-home-chart"]').forEach((r) => r.addEventListener('change', async () => {
+    await setSetting('homeChart', r.value);
+    toast('Accueil mis à jour ✓');
+  }));
 }
 
 // =========================================================
@@ -950,6 +1214,7 @@ function openHelp(section) {
           <li>Touchez <strong>« + Ajouter »</strong> pour une dépense ou une rentrée. Choisissez <strong>« Tous les mois »</strong> pour ce qui revient, puis cochez les mois (exemple : granulés d'octobre à mai).</li>
           <li>Le jour prévu, l'appli <strong>retire toute seule</strong> les dépenses et ajoute les rentrées.</li>
           <li>Le chiffre ne correspond plus à la banque ? Touchez <strong>« Corriger le solde »</strong>.</li>
+          <li>L'onglet <strong>Graphiques</strong> montre la courbe du solde, les rentrées et dépenses par mois, et la part de chaque dépense. Touchez un jour, un mois ou une part pour voir le détail.</li>
         </ol>
       </section>
 
@@ -1179,6 +1444,28 @@ const actions = {
     if (rec) openForm({ mode: 'rec', rec });
   },
   planned: (b) => onPlanned(b.dataset.rec, b.dataset.period),
+  'open-chart': (b) => {
+    S.chartType = b.dataset.type;
+    S.chartMonth = thisPeriod();
+    go('charts');
+  },
+  'chart-pin': async (b) => {
+    await setSetting('homeChart', b.dataset.type);
+    render();
+    toast('Ce graphique est maintenant sur l’accueil ✓');
+  },
+  'chart-prev': () => {
+    const [y, m] = S.chartMonth.split('-').map(Number);
+    const p = addMonths({ y, m }, -1);
+    S.chartMonth = `${p.y}-${pad(p.m)}`;
+    render();
+  },
+  'chart-next': () => {
+    const [y, m] = S.chartMonth.split('-').map(Number);
+    const p = addMonths({ y, m }, 1);
+    S.chartMonth = `${p.y}-${pad(p.m)}`;
+    render();
+  },
   'hist-prev': () => {
     const [y, m] = S.histMonth.split('-').map(Number);
     const p = addMonths({ y, m }, -1);
@@ -1225,8 +1512,30 @@ const actions = {
 document.addEventListener('click', (e) => {
   const tabBtn = e.target.closest('.tabbar [data-tab]');
   if (tabBtn) return go(tabBtn.dataset.tab);
+  const hit = e.target.closest('[data-hit]');
+  if (hit) return onChartHit(hit.dataset.hit);
   const b = e.target.closest('[data-action]');
   if (b && actions[b.dataset.action]) actions[b.dataset.action](b);
+});
+
+// Parties de graphique au clavier : Entrée ou Espace = toucher.
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('svg [data-hit]')) {
+    e.preventDefault();
+    onChartHit(e.target.dataset.hit);
+  }
+});
+
+// Rotation de l'écran / taille de fenêtre : on redessine les graphiques.
+let resizeTimer = null;
+let lastWidth = window.innerWidth;
+window.addEventListener('resize', () => {
+  if (window.innerWidth === lastWidth) return; // le clavier qui s'ouvre ne compte pas
+  lastWidth = window.innerWidth;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (S.start && !S.locked && (S.tab === 'home' || S.tab === 'charts')) render();
+  }, 200);
 });
 
 // =========================================================

@@ -37,6 +37,7 @@
   <main id="main" tabindex="-1">
     <section id="view-home" class="view" aria-labelledby="page-title"></section>
     <section id="view-recs" class="view" aria-labelledby="page-title" hidden></section>
+    <section id="view-charts" class="view" aria-labelledby="page-title" hidden></section>
     <section id="view-history" class="view" aria-labelledby="page-title" hidden></section>
     <section id="view-settings" class="view" aria-labelledby="page-title" hidden></section>
     <noscript><p class="card">Cette appli a besoin de JavaScript.</p></noscript>
@@ -47,10 +48,11 @@
   </button>
 
   <nav class="tabbar" aria-label="Menu principal">
-    <button type="button" data-tab="home"><span class="tabbar__icon" aria-hidden="true">🏠</span><span>Accueil</span></button>
-    <button type="button" data-tab="recs"><span class="tabbar__icon" aria-hidden="true">🔁</span><span>Chaque mois</span></button>
-    <button type="button" data-tab="history"><span class="tabbar__icon" aria-hidden="true">📒</span><span>Historique</span></button>
-    <button type="button" data-tab="settings"><span class="tabbar__icon" aria-hidden="true">⚙️</span><span>Réglages</span></button>
+    <button type="button" data-tab="home"><span class="tabbar__icon" aria-hidden="true"><svg><use href="icons/ui.svg#home"/></svg></span><span>Accueil</span></button>
+    <button type="button" data-tab="recs"><span class="tabbar__icon" aria-hidden="true"><svg><use href="icons/ui.svg#repeat"/></svg></span><span>Chaque mois</span></button>
+    <button type="button" data-tab="charts"><span class="tabbar__icon" aria-hidden="true"><svg><use href="icons/ui.svg#chart"/></svg></span><span>Graphiques</span></button>
+    <button type="button" data-tab="history"><span class="tabbar__icon" aria-hidden="true"><svg><use href="icons/ui.svg#book"/></svg></span><span>Historique</span></button>
+    <button type="button" data-tab="settings"><span class="tabbar__icon" aria-hidden="true"><svg><use href="icons/ui.svg#gear"/></svg></span><span>Réglages</span></button>
   </nav>
 
   <div id="dialogs"></div>

@@ -90,6 +90,16 @@
   color-scheme: dark;
 }
 
+/* Couleurs des parts de l'anneau (palette validée daltonisme, jour / nuit) */
+:root[data-theme$="-light"] {
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s-other: #9aa0a6;
+}
+:root[data-theme$="-dark"] {
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s-other: #7d8590;
+}
+/* Icônes : remplissage doux seulement dans le thème Rose fleurs */
+:root[data-theme^="rose"] { --icon-fill: var(--surface-2); }
+
 /* ---------- Base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -207,20 +217,25 @@ main {
 /* ---------- Barre d'onglets ---------- */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   background: var(--surface); border-top: 1px solid var(--border);
   padding-bottom: env(safe-area-inset-bottom);
 }
 .tabbar button {
   min-height: 68px; border: 0; background: transparent; color: var(--text-muted);
   display: grid; justify-items: center; align-content: center; gap: 2px;
-  font-size: 0.85rem; font-weight: 600;
+  font-size: 0.78rem; font-weight: 600; padding: 0 2px;
 }
 .tabbar__icon {
-  font-size: 1.35rem; width: 60px; height: 32px; display: grid; place-items: center; border-radius: 16px;
+  width: 56px; height: 32px; display: grid; place-items: center; border-radius: 16px;
 }
+.tabbar__icon svg { width: 26px; height: 26px; }
 .tabbar button[aria-current="page"] { color: var(--text); }
-.tabbar button[aria-current="page"] .tabbar__icon { background: var(--surface-2); outline: 2px solid var(--primary); }
+.tabbar button[aria-current="page"] .tabbar__icon {
+  background: var(--surface-2); outline: 2px solid var(--primary); color: var(--primary-text);
+  --icon-fill: var(--surface);
+}
+.icon { width: 1.35em; height: 1.35em; flex: none; }
 
 /* ---------- Listes d'opérations ---------- */
 .list { list-style: none; margin: 0; padding: 0; }
@@ -243,6 +258,73 @@ main {
 }
 .empty { color: var(--text-muted); padding: 8px 4px; }
 .day-title { font-size: 1rem; color: var(--text-muted); font-weight: 600; margin: 14px 4px 2px; }
+
+/* ---------- Graphiques ---------- */
+.chart { width: 100%; height: 260px; position: relative; }
+.chart svg { display: block; overflow: visible; }
+.chart text { font-family: inherit; }
+.chart .tick { fill: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.chart .tick--strong { fill: var(--text); font-weight: 700; }
+.chart .grid { stroke: var(--border); stroke-width: 1; }
+.chart .axis { stroke: var(--border-strong); stroke-width: 1; }
+.chart .ref { stroke: var(--text-muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.chart .ref-label { fill: var(--text-muted); font-size: 12px; }
+.chart .line { fill: none; stroke: var(--primary); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.chart .line--forecast { stroke-dasharray: 6 5; stroke-width: 2; }
+.chart .area { fill: var(--primary); opacity: 0.1; }
+.chart .dot { fill: var(--primary); stroke: var(--surface); stroke-width: 2; }
+.chart .dot--forecast { fill: var(--surface); stroke: var(--primary); }
+.chart .bar--in { fill: var(--success); }
+.chart .bar--out { fill: var(--danger); }
+.chart .bar-plan--in { stroke: var(--success); stroke-width: 1.5; }
+.chart .bar-plan--out { stroke: var(--danger); stroke-width: 1.5; }
+.chart .hatch-bg--in { fill: var(--success); opacity: 0.18; }
+.chart .hatch-bg--out { fill: var(--danger); opacity: 0.18; }
+.chart .hatch--in { stroke: var(--success); stroke-width: 2; }
+.chart .hatch--out { stroke: var(--danger); stroke-width: 2; }
+.chart .slice { stroke: var(--surface); stroke-width: 2; cursor: pointer; }
+.chart .donut-total { fill: var(--text); font-size: 20px; font-weight: 700; }
+.chart .donut-total--mini { font-size: 14px; }
+.chart .hit { fill: transparent; cursor: pointer; }
+.chart [data-hit]:focus { outline: none; }
+.chart .hit:focus-visible { fill: var(--primary); opacity: 0.15; }
+.chart .slice:focus-visible { stroke: var(--focus); stroke-width: 4; }
+
+.chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chart-head h2 { margin: 0; font-size: 1.1rem; }
+.chart-sub { font-size: 0.95rem; color: var(--text-muted); }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.95rem; color: var(--text-muted); }
+.key { display: inline-flex; align-items: center; gap: 6px; }
+.key i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; }
+.key i.key--line { height: 0; border-top: 3px solid var(--primary); border-radius: 0; width: 22px; }
+.key i.key--dash { height: 0; border-top: 3px dashed var(--primary); border-radius: 0; width: 22px; }
+.key i.key--plan-in { background: repeating-linear-gradient(45deg, var(--success) 0 2px, transparent 2px 5px); outline: 1.5px solid var(--success); }
+.key i.key--plan-out { background: repeating-linear-gradient(45deg, var(--danger) 0 2px, transparent 2px 5px); outline: 1.5px solid var(--danger); }
+
+.legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.legend button {
+  width: 100%; min-height: 52px; display: flex; align-items: center; gap: 12px;
+  background: none; border: 0; border-radius: 12px; padding: 6px 4px; text-align: left;
+}
+.legend button:active { background: var(--surface-2); }
+.swatch-dot { flex: none; width: 18px; height: 18px; border-radius: 50%; }
+.legend__name { flex: 1; min-width: 0; font-weight: 600; }
+.legend__pct { color: var(--text-muted); font-size: 0.95rem; min-width: 3.2em; text-align: right; }
+
+table.data { width: 100%; border-collapse: collapse; font-size: 1rem; }
+table.data th, table.data td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left; }
+table.data td.num, table.data th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Graphique simplifié de l'accueil (même hauteur que les cartes du solde) */
+.home-chart { display: flex; flex-direction: column; gap: 6px; overflow: hidden; padding: 14px 16px; }
+.home-chart .chart { flex: 1; min-height: 0; height: auto; }
+.home-chart .keys { font-size: 0.85rem; }
+.mini-donut { display: flex; align-items: center; gap: 12px; height: 100%; }
+.mini-donut .donut-box { height: 100%; aspect-ratio: 1; flex: none; }
+.mini-donut .legend { flex: 1; min-width: 0; }
+.mini-donut .legend button { min-height: 32px; padding: 2px; font-size: 0.95rem; gap: 8px; }
+.mini-donut .swatch-dot { width: 14px; height: 14px; }
+.mini-donut .legend__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- Bandeau rappel ---------- */
 .banner {
@@ -292,7 +374,7 @@ fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; min-width:
 }
 .segmented input { position: absolute; opacity: 0; inset: 0; margin: 0; }
 .segmented input:checked + span::before { content: "✓ "; }
-.segmented label:has(input:checked) { background: var(--chip-on); color: var(--on-chip-on); border-color: var(--chip-on); }
+.segmented label:has(input:checked) { background: var(--chip-on); color: var(--on-chip-on); border-color: var(--chip-on); --icon-fill: transparent; }
 .segmented label:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
 
 /* Pastilles des 12 mois */
