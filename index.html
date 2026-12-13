@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="rose-light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>Mes Sous</title>
+  <meta name="description" content="Mon compte, mes dépenses et mes rentrées, sur mon téléphone.">
+  <meta name="theme-color" content="#FFF5F8">
+  <meta name="color-scheme" content="light dark">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon.ico" sizes="48x48">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <script>
+    // Applique le thème avant l'affichage, pour éviter un flash de couleurs.
+    (function () {
+      var t = { style: 'rose', mode: 'auto' };
+      try { var s = localStorage.getItem('mes-sous-theme'); if (s) t = JSON.parse(s); } catch (e) {}
+      var dark = t.mode === 'dark' || (t.mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', (t.style === 'classic' ? 'classic' : 'rose') + '-' + (dark ? 'dark' : 'light'));
+    })();
+  </script>
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Aller au contenu</a>
+
+  <header class="app-header">
+    <div class="app-header__text">
+      <h1 id="page-title">Mes Sous</h1>
+      <p id="page-sub" class="app-header__sub"></p>
+    </div>
+    <button type="button" class="icon-btn" data-action="help" aria-label="Aide">?</button>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section id="view-home" class="view" aria-labelledby="page-title"></section>
+    <section id="view-recs" class="view" aria-labelledby="page-title" hidden></section>
+    <section id="view-history" class="view" aria-labelledby="page-title" hidden></section>
+    <section id="view-settings" class="view" aria-labelledby="page-title" hidden></section>
+    <noscript><p class="card">Cette appli a besoin de JavaScript.</p></noscript>
+  </main>
+
+  <button type="button" class="fab" data-action="add" id="fab">
+    <span class="fab__plus" aria-hidden="true">+</span> Ajouter
+  </button>
+
+  <nav class="tabbar" aria-label="Menu principal">
+    <button type="button" data-tab="home"><span class="tabbar__icon" aria-hidden="true">🏠</span><span>Accueil</span></button>
+    <button type="button" data-tab="recs"><span class="tabbar__icon" aria-hidden="true">🔁</span><span>Chaque mois</span></button>
+    <button type="button" data-tab="history"><span class="tabbar__icon" aria-hidden="true">📒</span><span>Historique</span></button>
+    <button type="button" data-tab="settings"><span class="tabbar__icon" aria-hidden="true">⚙️</span><span>Réglages</span></button>
+  </nav>
+
+  <div id="dialogs"></div>
+  <div id="lock" class="lock" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
